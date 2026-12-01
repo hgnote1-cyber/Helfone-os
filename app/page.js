@@ -106,6 +106,10 @@ function emptyOrder() {
     defeito: "",
     contato_liquido: false,
     limpeza_valor: "",
+    formatacao: false,
+    formatacao_backup: "",
+    formatacao_backup_valor: "",
+    formatacao_obs: "",
     saida_tipo: "",
     saida_servicos: "",
     saida_valor_devido: "",
@@ -334,6 +338,28 @@ function termoLiquidoParagrafos(order) {
   ];
 }
 
+// Termo de formatação: o cliente precisa saber que formatar APAGA tudo e escolher sobre o backup.
+function formatacaoBackupValorTexto(order) {
+  const v = String(order.formatacao_backup_valor || "").trim();
+  return v ? `R$ ${v}` : "valor a combinar com a loja";
+}
+
+function termoFormatacaoParagrafos(order) {
+  return [
+    "O cliente solicitou a formatação do equipamento. FORMATAR É APAGAR TUDO: arquivos, documentos, fotos, programas, senhas salvas, configurações e licenças, inclusive certificado digital, e-mails e contas instalados no computador.",
+    `O backup (cópia dos dados) NÃO está incluso na formatação. É um serviço opcional, cobrado à parte (${formatacaoBackupValorTexto(order)}). Sem backup, os dados apagados podem não ser recuperáveis.`,
+    "Após a formatação, programas, licenças e certificados do cliente devem ser reinstalados ou emitidos novamente pelo próprio cliente, salvo se combinado com a loja.",
+  ];
+}
+
+function termoFormatacaoOpcoes(order) {
+  const b = order.formatacao_backup;
+  return [
+    { marcado: b === "com_backup", texto: `QUERO o backup antes de formatar (${formatacaoBackupValorTexto(order)})` },
+    { marcado: b === "sem_backup", texto: "NÃO quero o backup. Estou ciente de que todos os dados serão apagados." },
+  ];
+}
+
 function buildReceiptText(order, variant) {
   const sep = "--------------------------------";
   const lines = [];
@@ -385,6 +411,23 @@ function buildReceiptText(order, variant) {
     });
     lines.pop();
   }
+  if (order.formatacao) {
+    lines.push(sep);
+    lines.push("FORMATACAO DO EQUIPAMENTO");
+    termoFormatacaoParagrafos(order).forEach((p) => {
+      lines.push(...wrapText(p, 32));
+      lines.push("");
+    });
+    if (order.formatacao_obs) {
+      lines.push(...wrapText(`Itens importantes informados: ${order.formatacao_obs}`, 32));
+      lines.push("");
+    }
+    termoFormatacaoOpcoes(order).forEach((o) => {
+      const linhas = wrapText(o.texto, 28);
+      lines.push(`[${o.marcado ? "x" : " "}] ${linhas[0]}`);
+      linhas.slice(1).forEach((l) => lines.push(`    ${l}`));
+    });
+  }
   if (variant === "interno") {
     lines.push(`Tecnico: ${order.tecnico || "-"}`);
     lines.push(sep);
@@ -395,6 +438,10 @@ function buildReceiptText(order, variant) {
     if (order.contato_liquido) {
       lines.push("Ciente e de acordo com a limpeza");
       lines.push("e sua cobranca.");
+    }
+    if (order.formatacao) {
+      lines.push("Ciente e de acordo com a");
+      lines.push("formatacao, conforme o termo.");
     }
     lines.push("Declaro estar de acordo com os");
     lines.push("dados e orcamento acima.");
@@ -721,11 +768,30 @@ function printCustomerReceipt(order, size = "a4") {
           : ""
       }
 
+      ${
+        order.formatacao
+          ? `<div class="liquido">
+        <div class="liquido-title">FORMATAÇÃO DO EQUIPAMENTO</div>
+        ${termoFormatacaoParagrafos(order)
+          .map((p) => `<p>${p}</p>`)
+          .join("")}
+        ${order.formatacao_obs ? `<p><b>Itens importantes informados pelo cliente:</b> ${order.formatacao_obs}</p>` : ""}
+        ${termoFormatacaoOpcoes(order)
+          .map((o) => `<p style="margin-top:6px;"><b>[${o.marcado ? "X" : "&nbsp;&nbsp;"}]</b> ${o.texto}</p>`)
+          .join("")}
+      </div>`
+          : ""
+      }
+
       <div class="terms">
         Declaro estar de acordo com a descrição do aparelho e do defeito relatado acima,
         bem como com o orçamento previsto informado pela loja.${
           order.contato_liquido
             ? " Declaro também estar ciente e de acordo com a limpeza do aparelho e com a sua cobrança, conforme o termo acima."
+            : ""
+        }${
+          order.formatacao
+            ? " Declaro também estar ciente e de acordo com a formatação do equipamento, conforme o termo acima, e que a opção sobre o backup foi marcada por mim."
             : ""
         }
       </div>
@@ -813,6 +879,22 @@ function printOrder(order, size = "a4") {
           ? `<div class="section">
         <div class="label">Aparelho com contato com água/líquido</div>
         <div>Limpeza/desoxidação obrigatória antes do diagnóstico. Valor: ${limpezaValorTexto(order)}</div>
+      </div>`
+          : ""
+      }
+
+      ${
+        order.formatacao
+          ? `<div class="section">
+        <div class="label">Formatação do equipamento</div>
+        <div>Backup: ${
+          order.formatacao_backup === "com_backup"
+            ? `SIM (${formatacaoBackupValorTexto(order)})`
+            : order.formatacao_backup === "sem_backup"
+            ? "NÃO — cliente ciente que perde os dados"
+            : "a marcar pelo cliente na assinatura"
+        }</div>
+        ${order.formatacao_obs ? `<div>Itens importantes: ${order.formatacao_obs}</div>` : ""}
       </div>`
           : ""
       }
@@ -2423,6 +2505,57 @@ export default function Home() {
           </section>
 
           <section className="space-y-3">
+            <p className="text-xs uppercase tracking-wide text-zinc-500">Formatação</p>
+            <label
+              className={`flex items-center gap-2.5 rounded-lg px-3 py-2.5 border ${
+                current.formatacao ? "bg-violet-950/40 border-violet-700" : "bg-zinc-900 border-zinc-800"
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setCurrent({ ...current, formatacao: !current.formatacao })}
+                className={`shrink-0 w-5 h-5 rounded border flex items-center justify-center text-xs ${
+                  current.formatacao
+                    ? "bg-violet-500 border-violet-500 text-zinc-950"
+                    : "border-zinc-600 text-transparent"
+                }`}
+              >
+                ✓
+              </button>
+              <span className="flex-1 text-sm text-zinc-300">💾 Formatação / reinstalar o sistema</span>
+            </label>
+            {current.formatacao && (
+              <div className="space-y-2">
+                <select
+                  value={current.formatacao_backup}
+                  onChange={(e) => setCurrent({ ...current, formatacao_backup: e.target.value })}
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2.5 text-sm"
+                >
+                  <option value="">Backup: o cliente marca no papel</option>
+                  <option value="com_backup">Cliente QUER o backup</option>
+                  <option value="sem_backup">Cliente NÃO quer o backup (ciente que perde tudo)</option>
+                </select>
+                <input
+                  placeholder="Valor do backup R$ (vazio = a combinar)"
+                  inputMode="decimal"
+                  value={current.formatacao_backup_valor}
+                  onChange={(e) => setCurrent({ ...current, formatacao_backup_valor: e.target.value })}
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2.5 text-sm placeholder-zinc-600 focus:outline-none focus:border-violet-500"
+                />
+                <input
+                  placeholder="Itens importantes (ex: certificado digital, fotos, planilhas)"
+                  value={current.formatacao_obs}
+                  onChange={(e) => setCurrent({ ...current, formatacao_obs: e.target.value })}
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2.5 text-sm placeholder-zinc-600 focus:outline-none focus:border-violet-500"
+                />
+                <p className="text-xs text-violet-300/80">
+                  A via de entrada sai com o termo explicando que formatar apaga tudo, para o cliente marcar e assinar.
+                </p>
+              </div>
+            )}
+          </section>
+
+          <section className="space-y-3">
             <p className="text-xs uppercase tracking-wide text-zinc-500">
               Conferência de IMEI/Série (entrada do aparelho)
             </p>
@@ -3075,6 +3208,7 @@ export default function Home() {
                     <span className="font-mono text-xs text-zinc-500">
                       OS #{o.numero} {o.canal === "empresa" && <span className="text-zinc-500">🏢</span>}
                       {o.contato_liquido && <span title="Aparelho com água/líquido"> 💧</span>}
+                      {o.formatacao && <span title="Formatação"> 💾</span>}
                     </span>
                     <span className={`text-xs ${s.text}`}>{s.label}</span>
                   </div>

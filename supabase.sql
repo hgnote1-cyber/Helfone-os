@@ -96,3 +96,9 @@ alter table ordens add column if not exists saida_valor_devido text;
 
 -- Fotos dos documentos assinados (termos de entrada/saida)
 alter table ordens add column if not exists docs_assinados jsonb default '[]';
+
+-- Termo de formatacao (apaga tudo) com escolha de backup
+alter table ordens add column if not exists formatacao boolean default false;
+alter table ordens add column if not exists formatacao_backup text;
+alter table ordens add column if not exists formatacao_backup_valor text;
+alter table ordens add column if not exists formatacao_obs text;
