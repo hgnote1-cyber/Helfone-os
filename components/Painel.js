@@ -1,10 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { STATUS, parseMoney, fmtMoney, PAGAMENTO_LABELS } from "@/lib/ordem";
 import {
   montarFechamento,
   tendenciaPeriodos,
+  JANELAS,
+  JANELA_UNIDADE,
+  periodoLabel,
   variacao,
   servicosDaOS,
   tipoPagamentoLabel,
@@ -17,40 +20,79 @@ const ABAS = [
   { id: "semana", label: "Semana" },
   { id: "mes", label: "Mês" },
 ];
-const VS = { dia: "dia anterior", semana: "semana anterior", mes: "mês anterior" };
+const VS = { dia: "ontem", semana: "sem. anterior", mes: "mês anterior" };
+const UNIDADE = { dia: "dia", semana: "semana", mes: "mês" };
 
-function Delta({ atual, anterior, money, vsNome }) {
+// Comparação curta, sempre numa linha só (para os cartões não mudarem de altura).
+function Delta({ atual, anterior, money, vs, detalhe }) {
   const v = variacao(atual, anterior);
-  if (v.zero) return <p className="text-sm text-zinc-400 mt-1">sem movimento nos dois períodos</p>;
-  if (v.novo) return <p className="text-sm text-emerald-400 mt-1">novo · {vsNome} sem movimento</p>;
-  if (Math.abs(v.diff) < 0.005) {
-    return <p className="text-sm text-zinc-400 mt-1">= igual ao {vsNome} ({money ? `R$ ${fmtMoney(anterior)}` : anterior})</p>;
-  }
+  const base = "text-sm mt-1 whitespace-nowrap overflow-hidden text-ellipsis";
+  if (v.zero) return <p className={`${base} text-zinc-400`}>sem movimento</p>;
+  if (v.novo) return <p className={`${base} text-emerald-400`}>{vs}: sem vendas</p>;
+  if (Math.abs(v.diff) < 0.005) return <p className={`${base} text-zinc-400`}>= igual a {vs}</p>;
   const up = v.diff >= 0;
   return (
-    <p className={`text-sm mt-1 ${up ? "text-emerald-400" : "text-red-400"}`}>
-      {up ? "▲" : "▼"} {Math.abs(v.pct).toFixed(0)}% vs {vsNome} ({money ? `R$ ${fmtMoney(anterior)}` : anterior})
+    <p className={`${base} ${up ? "text-emerald-400" : "text-red-400"}`}>
+      {up ? "▲" : "▼"} {Math.abs(v.pct).toFixed(0)}% vs {vs}
+      {detalhe ? ` (R$ ${fmtMoney(anterior)})` : ""}
     </p>
+  );
+}
+
+// Bloco que abre e fecha. Vem fechado, para o Painel não ficar poluído.
+function Secao({ titulo, resumo, aberto, onToggle, children }) {
+  return (
+    <div className="border border-zinc-800 rounded-lg">
+      <button onClick={onToggle} className="w-full flex items-center justify-between gap-3 px-3 py-3 text-left">
+        <span className="text-base text-zinc-100">{titulo}</span>
+        <span className="flex items-center gap-2 text-sm text-zinc-400">
+          {resumo}
+          <span aria-hidden="true">{aberto ? "▲" : "▼"}</span>
+        </span>
+      </button>
+      {aberto && <div className="px-3 pb-3 space-y-1.5 border-t border-zinc-800 pt-3">{children}</div>}
+    </div>
   );
 }
 
 export default function Painel({ orders, pagamentos, metaFaturamento, metaInput, setMetaInput, saveMeta, onClose }) {
   const [tipo, setTipo] = useState("dia");
   const [offset, setOffset] = useState(0);
+  const [janelas, setJanelas] = useState({ dia: 7, semana: 4, mes: 6 });
+  const [abertas, setAbertas] = useState({}); // quais seções estão abertas
+  const rolagemRef = useRef(null);
+  const graficoRef = useRef(null);
 
   const fech = montarFechamento(orders || [], pagamentos, tipo, offset);
   const a = fech.atual;
-  const vsNome = VS[tipo];
-  const trend = tendenciaPeriodos(orders || [], pagamentos, tipo, offset);
+  const vs = VS[tipo];
+  const n = janelas[tipo];
+  const trend = tendenciaPeriodos(orders || [], pagamentos, tipo, offset, new Date(), n);
   const maxTrend = Math.max(1, ...trend.map((t) => t.total));
+  const totalJanela = trend.reduce((s, t) => s + t.total, 0);
+  const comMov = trend.filter((t) => t.total > 0);
+  const melhor = comMov.length ? comMov.reduce((x, y) => (y.total > x.total ? y : x)) : null;
+  const passo = n <= 8 ? 1 : n <= 15 ? 3 : 5;
+  const meta = parseMoney(metaFaturamento);
   const abertasPorStatus = STATUS.map((st) => ({ ...st, n: a.abertas.filter((o) => o.status === st.id).length })).filter(
     (st) => st.n > 0
   );
-  const meta = parseMoney(metaFaturamento);
+  const toggle = (k) => setAbertas((s) => ({ ...s, [k]: !s[k] }));
+
+  // Ao tocar numa barra, o gráfico continua exatamente onde está na tela.
+  function selecionar(off) {
+    const antes = graficoRef.current ? graficoRef.current.getBoundingClientRect().top : null;
+    setOffset(off);
+    requestAnimationFrame(() => {
+      if (antes == null || !graficoRef.current || !rolagemRef.current) return;
+      rolagemRef.current.scrollTop += graficoRef.current.getBoundingClientRect().top - antes;
+    });
+  }
 
   return (
     <div onClick={onClose} className="fixed inset-0 bg-black/70 z-50 flex items-end sm:items-center justify-center">
       <div
+        ref={rolagemRef}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-2xl bg-zinc-900 text-zinc-100 border border-zinc-800 rounded-t-2xl sm:rounded-2xl p-4 space-y-4 max-h-[92vh] overflow-y-auto overscroll-contain"
       >
@@ -82,16 +124,16 @@ export default function Painel({ orders, pagamentos, metaFaturamento, metaInput,
 
         <div className="flex items-center justify-between gap-2">
           <button
-            onClick={() => setOffset(offset - 1)}
-            className="w-11 h-11 rounded-lg bg-zinc-800 text-zinc-100 text-lg"
+            onClick={() => selecionar(offset - 1)}
+            className="w-11 h-11 rounded-lg bg-zinc-800 text-zinc-100 text-lg shrink-0"
             aria-label="Período anterior"
           >
             ◀
           </button>
-          <div className="text-center flex-1">
-            <p className="text-base font-medium">{fech.titulo}</p>
+          <div className="text-center flex-1 min-w-0" style={{ minHeight: 44 }}>
+            <p className="text-base font-medium first-letter:uppercase">{fech.titulo}</p>
             {offset !== 0 ? (
-              <button onClick={() => setOffset(0)} className="text-sm text-amber-400 underline">
+              <button onClick={() => selecionar(0)} className="text-sm text-amber-400 underline">
                 voltar para o atual
               </button>
             ) : (
@@ -99,118 +141,167 @@ export default function Painel({ orders, pagamentos, metaFaturamento, metaInput,
             )}
           </div>
           <button
-            onClick={() => setOffset(Math.min(0, offset + 1))}
+            onClick={() => selecionar(Math.min(0, offset + 1))}
             disabled={offset >= 0}
-            className="w-11 h-11 rounded-lg bg-zinc-800 text-zinc-100 text-lg disabled:opacity-30"
+            className="w-11 h-11 rounded-lg bg-zinc-800 text-zinc-100 text-lg disabled:opacity-30 shrink-0"
             aria-label="Próximo período"
           >
             ▶
           </button>
         </div>
 
+        {/* Resumo do período escolhido: cartões de altura fixa */}
         <div className="grid grid-cols-2 gap-2">
           <div className="bg-zinc-800 rounded-lg p-3 col-span-2">
             <p className="text-sm text-zinc-300">Recebido no caixa</p>
             <p className="text-3xl font-medium text-emerald-400">R$ {fmtMoney(a.total)}</p>
-            <Delta atual={a.total} anterior={fech.anterior.total} money vsNome={vsNome} />
-            {tipo === "mes" && offset === 0 && meta > 0 && (
-              <div className="mt-2">
-                <div className="w-full h-2 bg-zinc-700 rounded-full overflow-hidden">
-                  <div className="h-full bg-emerald-500" style={{ width: `${Math.min(100, (a.total / meta) * 100)}%` }} />
-                </div>
-                <p className="text-sm text-zinc-400 mt-1">
-                  Meta: R$ {metaFaturamento} · {Math.min(100, Math.round((a.total / meta) * 100))}%
-                </p>
-              </div>
-            )}
+            <Delta atual={a.total} anterior={fech.anterior.total} money vs={vs} detalhe />
           </div>
           <div className="bg-zinc-800 rounded-lg p-3">
             <p className="text-sm text-zinc-300">Consertos pagos</p>
             <p className="text-2xl font-medium">{a.qtd}</p>
-            <Delta atual={a.qtd} anterior={fech.anterior.qtd} vsNome={vsNome} />
+            <Delta atual={a.qtd} anterior={fech.anterior.qtd} vs={vs} />
           </div>
           <div className="bg-zinc-800 rounded-lg p-3">
             <p className="text-sm text-zinc-300">Ticket médio</p>
             <p className="text-2xl font-medium">R$ {fmtMoney(a.ticket)}</p>
-            <Delta atual={a.ticket} anterior={fech.anterior.ticket} money vsNome={vsNome} />
-          </div>
-          <div className="bg-zinc-800 rounded-lg p-3 col-span-2">
-            <p className="text-sm text-zinc-300">OS abertas (entradas) no período</p>
-            <p className="text-2xl font-medium">{a.abertas.length}</p>
-            {abertasPorStatus.length > 0 && (
-              <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1">
-                {abertasPorStatus.map((st) => (
-                  <p key={st.id} className="text-sm text-zinc-300 flex items-center gap-1.5">
-                    <span className={`w-2 h-2 rounded-full ${st.dot}`} />
-                    {st.label}: {st.n}
-                  </p>
-                ))}
-              </div>
-            )}
+            <Delta atual={a.ticket} anterior={fech.anterior.ticket} money vs={vs} />
           </div>
         </div>
 
-        {tipo === "mes" && offset === 0 && (
-          <div className="flex gap-2">
-            <input
-              placeholder="Definir meta do mês (R$)"
-              inputMode="decimal"
-              value={metaInput}
-              onChange={(e) => setMetaInput(e.target.value)}
-              className="flex-1 bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm placeholder-zinc-500 focus:outline-none focus:border-amber-500"
-            />
-            <button onClick={saveMeta} className="text-sm bg-zinc-700 text-zinc-100 px-4 rounded-lg">
-              Salvar
-            </button>
+        {/* Evolução */}
+        <div ref={graficoRef} className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm uppercase tracking-wide text-zinc-400">Evolução</p>
+            <div className="flex gap-1">
+              {JANELAS[tipo].map((q) => (
+                <button
+                  key={q}
+                  onClick={() => setJanelas({ ...janelas, [tipo]: q })}
+                  className={`text-sm px-3 py-1 rounded-full border ${
+                    n === q ? "bg-zinc-100 text-zinc-900 border-zinc-100" : "border-zinc-600 text-zinc-300"
+                  }`}
+                >
+                  {q} {JANELA_UNIDADE[tipo]}
+                </button>
+              ))}
+            </div>
           </div>
-        )}
 
-        <div className="space-y-2">
-          <p className="text-sm uppercase tracking-wide text-zinc-400">
-            Comparação ({tipo === "dia" ? "últimos 7 dias" : tipo === "semana" ? "últimas 8 semanas" : "últimos 6 meses"})
-          </p>
-          <div className="flex items-end gap-1.5 h-32">
+          <div style={{ display: "flex", alignItems: "flex-end", gap: n > 15 ? 2 : 6, height: 96 }}>
             {trend.map((t) => {
               const sel = t.offset === offset;
               return (
                 <button
                   key={t.offset}
-                  onClick={() => setOffset(t.offset)}
-                  className="flex-1 flex flex-col items-center justify-end h-full gap-1 min-w-0"
-                  title={`R$ ${fmtMoney(t.total)} · ${t.qtd} conserto(s)`}
+                  onClick={() => selecionar(t.offset)}
+                  aria-label={`${t.label}: R$ ${fmtMoney(t.total)}`}
+                  style={{ flex: "1 1 0", minWidth: 0, height: "100%", display: "flex", alignItems: "flex-end" }}
                 >
-                  <span className="text-xs text-zinc-300 leading-none truncate max-w-full">
-                    {t.total > 0 ? Math.round(t.total) : ""}
-                  </span>
                   <span
-                    className={`w-full rounded-t ${sel ? "bg-amber-500" : "bg-zinc-600"}`}
-                    style={{ height: `${Math.max(t.total > 0 ? 4 : 1, (t.total / maxTrend) * 65)}%` }}
+                    className={sel ? "bg-amber-500" : t.total > 0 ? "bg-zinc-500" : "bg-zinc-700"}
+                    style={{
+                      display: "block",
+                      width: "100%",
+                      borderRadius: "3px 3px 0 0",
+                      height: `${t.total > 0 ? Math.max(6, (t.total / maxTrend) * 100) : 3}%`,
+                    }}
                   />
-                  <span className={`text-xs leading-none ${sel ? "text-amber-400" : "text-zinc-300"}`}>{t.label}</span>
                 </button>
               );
             })}
           </div>
-          <p className="text-sm text-zinc-400">Toque numa barra para ver aquele período. Valores em R$.</p>
-        </div>
 
-        {Object.keys(a.porForma).length > 0 && (
-          <div className="space-y-1.5">
-            <p className="text-sm uppercase tracking-wide text-zinc-400">Por forma de pagamento</p>
-            {Object.entries(a.porForma).map(([k, v]) => (
-              <div key={k} className="flex justify-between text-base">
-                <span>
-                  {PAGAMENTO_LABELS[k] || "Outro"} <span className="text-zinc-400">({v.qtd})</span>
-                </span>
-                <span className="text-zinc-200">R$ {fmtMoney(v.total)}</span>
+          <div style={{ display: "flex", gap: n > 15 ? 2 : 6 }}>
+            {trend.map((t, idx) => (
+              <div key={t.offset} style={{ flex: "1 1 0", minWidth: 0, position: "relative", height: 16 }}>
+                {(n - 1 - idx) % passo === 0 && (
+                  <span
+                    className={t.offset === offset ? "text-amber-400" : "text-zinc-400"}
+                    style={{ position: "absolute", left: "50%", transform: "translateX(-50%)", whiteSpace: "nowrap", fontSize: 12 }}
+                  >
+                    {t.label}
+                  </span>
+                )}
               </div>
             ))}
           </div>
+
+          <p className="text-sm text-zinc-400">
+            Últimos {n} {JANELA_UNIDADE[tipo]}: <span className="text-zinc-100">R$ {fmtMoney(totalJanela)}</span> · média R${" "}
+            {fmtMoney(totalJanela / n)}/{UNIDADE[tipo]}
+            {melhor ? ` · melhor: ${melhor.label} (R$ ${fmtMoney(melhor.total)})` : ""}
+          </p>
+          <p className="text-sm text-zinc-500">Toque numa barra para ver o valor daquele {UNIDADE[tipo]} acima.</p>
+        </div>
+
+        {tipo === "mes" && offset === 0 && (
+          <div className="space-y-2">
+            {meta > 0 && (
+              <div>
+                <div className="w-full h-2 bg-zinc-700 rounded-full overflow-hidden">
+                  <div className="h-full bg-emerald-500" style={{ width: `${Math.min(100, (a.total / meta) * 100)}%` }} />
+                </div>
+                <p className="text-sm text-zinc-400 mt-1">
+                  Meta: R$ {metaFaturamento} · {Math.min(100, Math.round((a.total / meta) * 100))}% atingido
+                </p>
+              </div>
+            )}
+            <div className="flex gap-2">
+              <input
+                placeholder="Definir meta do mês (R$)"
+                inputMode="decimal"
+                value={metaInput}
+                onChange={(e) => setMetaInput(e.target.value)}
+                className="flex-1 bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm placeholder-zinc-500 focus:outline-none focus:border-amber-500"
+              />
+              <button onClick={saveMeta} className="text-sm bg-zinc-700 text-zinc-100 px-4 rounded-lg">
+                Salvar
+              </button>
+            </div>
+          </div>
         )}
 
-        {a.servicos.length > 0 && (
-          <div className="space-y-1.5">
-            <p className="text-sm uppercase tracking-wide text-zinc-400">Serviços feitos (valor cheio)</p>
+        {/* Detalhes: tudo recolhido até você tocar */}
+        <div className="space-y-2">
+          <Secao
+            titulo="Recebimentos"
+            resumo={`${a.pagas.length} · R$ ${fmtMoney(a.total)}`}
+            aberto={!!abertas.rec}
+            onToggle={() => toggle("rec")}
+          >
+            {a.pagas.length === 0 && <p className="text-base text-zinc-400">Nenhum recebimento neste período.</p>}
+            {a.pagas.map((p) => {
+              const o = p.ordem;
+              const dt = new Date(p.pago_em);
+              const tag = tipoPagamentoLabel(p);
+              return (
+                <div key={p.id} className="bg-zinc-800/60 rounded-lg px-3 py-2">
+                  <div className="flex justify-between gap-3 text-base">
+                    <span className="min-w-0">
+                      OS #{o.numero} · {o.cliente || "Cliente"}
+                    </span>
+                    <span className={`shrink-0 ${p.valor < 0 ? "text-red-400" : "text-emerald-400"}`}>R$ {fmtMoney(p.valor)}</span>
+                  </div>
+                  <p className="text-sm text-zinc-400">
+                    {tipo === "dia"
+                      ? dt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+                      : dt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}{" "}
+                    · {servicosDaOS(o).map((sv) => sv.nome).join(" + ")} · {PAGAMENTO_LABELS[p.forma] || "-"}
+                    {tag ? ` · ${tag}` : ""}
+                  </p>
+                </div>
+              );
+            })}
+          </Secao>
+
+          <Secao
+            titulo="Serviços feitos"
+            resumo={`${a.servicos.length}`}
+            aberto={!!abertas.serv}
+            onToggle={() => toggle("serv")}
+          >
+            {a.servicos.length === 0 && <p className="text-base text-zinc-400">Nenhum serviço neste período.</p>}
             {a.servicos.map((sv) => (
               <div key={sv.nome} className="flex justify-between gap-3 text-base">
                 <span className="min-w-0">
@@ -219,34 +310,40 @@ export default function Painel({ orders, pagamentos, metaFaturamento, metaInput,
                 <span className="text-zinc-200 shrink-0">R$ {fmtMoney(sv.valor)}</span>
               </div>
             ))}
-          </div>
-        )}
+            {a.servicos.length > 0 && <p className="text-sm text-zinc-500">Valores cheios dos serviços.</p>}
+          </Secao>
 
-        <div className="space-y-1.5">
-          <p className="text-sm uppercase tracking-wide text-zinc-400">Detalhe dos recebimentos</p>
-          {a.pagas.length === 0 && <p className="text-base text-zinc-400">Nenhum recebimento neste período.</p>}
-          {a.pagas.map((p) => {
-            const o = p.ordem;
-            const dt = new Date(p.pago_em);
-            const tag = tipoPagamentoLabel(p);
-            return (
-              <div key={p.id} className="bg-zinc-800/60 rounded-lg px-3 py-2">
-                <div className="flex justify-between text-base">
-                  <span>
-                    OS #{o.numero} · {o.cliente || "Cliente"}
-                  </span>
-                  <span className={p.valor < 0 ? "text-red-400" : "text-emerald-400"}>R$ {fmtMoney(p.valor)}</span>
-                </div>
-                <p className="text-sm text-zinc-400">
-                  {tipo === "dia"
-                    ? dt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
-                    : dt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}{" "}
-                  · {servicosDaOS(o).map((sv) => sv.nome).join(" + ")} · {PAGAMENTO_LABELS[p.forma] || "-"}
-                  {tag ? ` · ${tag}` : ""}
-                </p>
+          <Secao
+            titulo="Forma de pagamento"
+            resumo={`${Object.keys(a.porForma).length}`}
+            aberto={!!abertas.forma}
+            onToggle={() => toggle("forma")}
+          >
+            {Object.keys(a.porForma).length === 0 && <p className="text-base text-zinc-400">Nenhum recebimento neste período.</p>}
+            {Object.entries(a.porForma).map(([k, v]) => (
+              <div key={k} className="flex justify-between text-base">
+                <span>
+                  {PAGAMENTO_LABELS[k] || "Outro"} <span className="text-zinc-400">({v.qtd})</span>
+                </span>
+                <span className="text-zinc-200">R$ {fmtMoney(v.total)}</span>
               </div>
-            );
-          })}
+            ))}
+          </Secao>
+
+          <Secao
+            titulo="OS abertas no período"
+            resumo={`${a.abertas.length}`}
+            aberto={!!abertas.os}
+            onToggle={() => toggle("os")}
+          >
+            {abertasPorStatus.length === 0 && <p className="text-base text-zinc-400">Nenhuma OS aberta neste período.</p>}
+            {abertasPorStatus.map((st) => (
+              <p key={st.id} className="text-base flex items-center gap-2">
+                <span className={`w-2 h-2 rounded-full ${st.dot}`} />
+                {st.label}: {st.n}
+              </p>
+            ))}
+          </Secao>
         </div>
 
         <div className="grid grid-cols-2 gap-2 pt-2 border-t border-zinc-800">
