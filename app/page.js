@@ -6,6 +6,7 @@ import { printPaymentReceipt, printCustomerReceipt, printOrder, printDeliveryTer
 import BarcodeScannerModal from "@/components/BarcodeScannerModal";
 import Painel from "@/components/Painel";
 import { baixarBackup, diasDesdeUltimoBackup } from "@/lib/backup";
+import RestaurarBackup from "@/components/RestaurarBackup";
 import PagamentosOS from "@/components/PagamentosOS";
 import PhotoPicker from "@/components/PhotoPicker";
 
@@ -30,6 +31,7 @@ export default function Home() {
   const [pagamentos, setPagamentos] = useState(null); // null = tabela ainda não disponível
   const [confirmDlg, setConfirmDlg] = useState(null); // { message, resolve }
   const [toast, setToast] = useState("");
+  const [showRestaurar, setShowRestaurar] = useState(false);
   const [backupMsg, setBackupMsg] = useState(""); // andamento do backup ("" = parado)
   const [diasBackup, setDiasBackup] = useState(undefined); // undefined = ainda não verificado, null = nunca
 
@@ -1800,6 +1802,7 @@ export default function Home() {
             { label: "🏢 Coleta", onClick: openColeta },
             { label: "📊 Painel", onClick: () => setShowDashboard(true) },
             { label: "💾 Backup", onClick: fazerBackup, disabled: !!backupMsg },
+            { label: "♻ Restaurar", onClick: () => setShowRestaurar(true) },
             { label: "⬇ CSV", onClick: () => exportCsv(filtered) },
             ...(pushStatus === "off" ? [{ label: "🔔 Ativar avisos", onClick: enablePush, destaque: true }] : []),
           ].map((b) => (
@@ -2005,6 +2008,8 @@ export default function Home() {
           })()}
         </div>
       </div>
+
+      {showRestaurar && <RestaurarBackup ordens={orders || []} onClose={() => setShowRestaurar(false)} onDone={() => load({ silent: true })} />}
 
       {showDashboard && (
         <Painel
