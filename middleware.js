@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
+import { SESSION_COOKIE, verifySession } from "@/lib/auth";
 
-export function middleware(req) {
-  const isAuthed = req.cookies.get("authed")?.value === "1";
+export async function middleware(req) {
   const { pathname } = req.nextUrl;
 
   const isPublicPath =
@@ -13,6 +13,7 @@ export function middleware(req) {
     pathname.startsWith("/manifest.json") ||
     pathname.startsWith("/icon-") ||
     pathname.startsWith("/apple-touch-icon") ||
+    pathname.startsWith("/og-image") ||
     pathname.startsWith("/sw.js") ||
     pathname.startsWith("/favicon");
 
@@ -20,12 +21,15 @@ export function middleware(req) {
     return NextResponse.next();
   }
 
-  if (!isAuthed) {
-    const loginUrl = new URL("/login", req.url);
-    return NextResponse.redirect(loginUrl);
+  const isAuthed = await verifySession(req.cookies.get(SESSION_COOKIE)?.value);
+  if (isAuthed) {
+    return NextResponse.next();
   }
 
-  return NextResponse.next();
+  if (pathname.startsWith("/api/")) {
+    return NextResponse.json({ error: "Sessão expirada. Entre de novo." }, { status: 401 });
+  }
+  return NextResponse.redirect(new URL("/login", req.url));
 }
 
 export const config = {
