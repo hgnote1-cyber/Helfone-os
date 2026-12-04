@@ -67,9 +67,17 @@ export default function AcompanharPage() {
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 flex items-center justify-center p-6">
       <div className="w-full max-w-sm">
-        <div className="text-center mb-8">
-          <h1 className="text-lg font-medium">Helfone</h1>
-          <p className="text-xs text-zinc-500">Acompanhamento de OS</p>
+        <div className="text-center mb-6">
+          <img
+            src="/icon-192.png"
+            alt="Helfone"
+            width="72"
+            height="72"
+            className="mx-auto mb-3 rounded-2xl border border-amber-500/40"
+          />
+          <h1 className="text-xl font-semibold text-amber-400">Helfone</h1>
+          <p className="text-sm text-zinc-300">Assistência Técnica e Acessórios</p>
+          <p className="text-sm text-zinc-400 mt-1">Acompanhamento da sua ordem de serviço</p>
         </div>
 
         {error && (
@@ -79,23 +87,23 @@ export default function AcompanharPage() {
         )}
 
         {!error && !data && (
-          <p className="text-sm text-zinc-500 text-center">Carregando…</p>
+          <p className="text-sm text-zinc-400 text-center">Carregando…</p>
         )}
 
         {data && (
           <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5 space-y-4">
             <div>
-              <p className="text-xs text-zinc-500">OS #{data.numero}</p>
+              <p className="text-sm text-zinc-400">OS #{data.numero}</p>
               <p className="text-base font-medium">
                 {data.primeiro_nome ? `Olá, ${data.primeiro_nome}!` : "Olá!"}
               </p>
             </div>
             <div>
-              <p className="text-xs text-zinc-500 mb-1">Aparelho</p>
+              <p className="text-sm text-zinc-400 mb-1">Aparelho</p>
               <p className="text-sm">{data.aparelho}</p>
             </div>
             <div>
-              <p className="text-xs text-zinc-500 mb-1">Status atual</p>
+              <p className="text-sm text-zinc-400 mb-1">Status atual</p>
               <p className="text-base font-medium text-amber-400">
                 {STATUS_LABELS[data.status] || data.status}
               </p>
@@ -103,7 +111,7 @@ export default function AcompanharPage() {
 
             {data.orcamento && (
               <div className="bg-zinc-800 rounded-lg p-3">
-                <p className="text-xs text-zinc-500 mb-1">Orçamento previsto</p>
+                <p className="text-sm text-zinc-400 mb-1">Orçamento previsto</p>
                 <p className="text-xl font-medium">R$ {data.orcamento}</p>
               </div>
             )}
@@ -126,7 +134,7 @@ export default function AcompanharPage() {
                   Confirma se pode seguir com o reparo por esse valor?
                 </p>
                 {actionError && (
-                  <p className="text-xs text-red-400">{actionError}</p>
+                  <p className="text-sm text-red-400">{actionError}</p>
                 )}
                 <button
                   onClick={() => handleAction("approve")}
@@ -147,12 +155,12 @@ export default function AcompanharPage() {
 
             {data.status_history?.length > 0 && (
               <div>
-                <p className="text-xs text-zinc-500 mb-2">Linha do tempo</p>
+                <p className="text-sm text-zinc-400 mb-2">Linha do tempo</p>
                 <div className="space-y-1.5">
                   {data.status_history.map((h, i) => (
-                    <div key={i} className="text-xs text-zinc-400 flex justify-between">
+                    <div key={i} className="text-sm text-zinc-400 flex justify-between">
                       <span>{STATUS_LABELS[h.status] || h.status}</span>
-                      <span className="text-zinc-600">
+                      <span className="text-zinc-400">
                         {h.at ? new Date(h.at).toLocaleDateString("pt-BR") : ""}
                       </span>
                     </div>
@@ -162,6 +170,21 @@ export default function AcompanharPage() {
             )}
           </div>
         )}
+        <div className="mt-6 text-center space-y-2">
+          <a
+            href="https://wa.me/5511927353944"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="block w-full bg-emerald-600 text-white text-base font-medium py-3 rounded-lg"
+          >
+            Falar com a Helfone no WhatsApp
+          </a>
+          <p className="text-sm text-zinc-400">
+            Rua Dona Antonia de Queiroz, 439 · Consolação · São Paulo
+            <br />
+            Seg a sex 9h às 19h · Sáb 9h às 16h
+          </p>
+        </div>
       </div>
     </div>
   );

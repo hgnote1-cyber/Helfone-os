@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { syncPrincipal } from "@/lib/pagamentos";
+import { photosIn, photosOut } from "@/lib/fotos";
 
 export async function GET() {
   const { data, error } = await supabaseAdmin
@@ -10,7 +12,7 @@ export async function GET() {
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
-  return NextResponse.json(data);
+  return NextResponse.json((data || []).map(photosOut));
 }
 
 export async function POST(req) {
@@ -27,6 +29,7 @@ export async function POST(req) {
     .from("ordens")
     .insert({
       cliente: body.cliente,
+      ...photosIn(body),
       telefone: body.telefone || "",
       cpf: body.cpf || "",
       cnpj: body.cnpj || "",
@@ -41,8 +44,6 @@ export async function POST(req) {
       imei_documento_apresentado: body.imei_documento_apresentado || false,
       imei_obs: body.imei_obs || "",
       imei_consulta_resultado: body.imei_consulta_resultado || "",
-      imei_consulta_fotos: body.imei_consulta_fotos || [],
-      docs_assinados: body.docs_assinados || [],
       defeito: body.defeito || "",
       contato_liquido: body.contato_liquido || false,
       limpeza_valor: body.limpeza_valor || "",
@@ -62,8 +63,6 @@ export async function POST(req) {
       status: body.status || "avaliacao",
       obs: body.obs || "",
       checklist: body.checklist || [],
-      entry_photos: body.entry_photos || [],
-      exit_photos: body.exit_photos || [],
       status_history: body.status_history || [],
       forma_pagamento: body.forma_pagamento || "",
       valor_pago: body.valor_pago || "",
@@ -76,5 +75,6 @@ export async function POST(req) {
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
-  return NextResponse.json(data);
+  await syncPrincipal(data.id);
+  return NextResponse.json(photosOut(data));
 }
