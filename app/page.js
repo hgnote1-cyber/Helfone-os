@@ -5,6 +5,7 @@ import { avisar, STATUS, checklistTemGrupos, checklistMarcados, IMEI_RESULTADO, 
 import { printThermalDirect, printPaymentReceipt, printCustomerReceipt, printOrder, printDeliveryTerm, printImeiProof } from "@/lib/impressao";
 import BarcodeScannerModal from "@/components/BarcodeScannerModal";
 import Painel from "@/components/Painel";
+import { baixarBackup, diasDesdeUltimoBackup } from "@/lib/backup";
 import PagamentosOS from "@/components/PagamentosOS";
 import PhotoPicker from "@/components/PhotoPicker";
 
@@ -29,6 +30,30 @@ export default function Home() {
   const [pagamentos, setPagamentos] = useState(null); // null = tabela ainda não disponível
   const [confirmDlg, setConfirmDlg] = useState(null); // { message, resolve }
   const [toast, setToast] = useState("");
+  const [backupMsg, setBackupMsg] = useState(""); // andamento do backup ("" = parado)
+  const [diasBackup, setDiasBackup] = useState(undefined); // undefined = ainda não verificado, null = nunca
+
+  async function fazerBackup() {
+    if (backupMsg) return;
+    setBackupMsg("Preparando o backup…");
+    try {
+      const r = await baixarBackup(setBackupMsg);
+      setDiasBackup(r.falhas === 0 ? 0 : diasDesdeUltimoBackup());
+      avisar(
+        r.falhas === 0
+          ? `Backup pronto: ${r.ordens} OS e ${r.totalFotos} fotos. Guarde o arquivo em um pen drive ou HD.`
+          : `Backup feito, mas ${r.falhas} foto(s) não baixaram. Tente de novo em alguns minutos.`
+      );
+    } catch (e) {
+      avisar(e.message || "Não consegui fazer o backup.");
+    } finally {
+      setBackupMsg("");
+    }
+  }
+
+  useEffect(() => {
+    setDiasBackup(diasDesdeUltimoBackup());
+  }, []);
   const [pushStatus, setPushStatus] = useState("checking"); // checking | off | on | unsupported
   const [metaFaturamento, setMetaFaturamento] = useState("");
   const [metaInput, setMetaInput] = useState("");
@@ -704,8 +729,8 @@ export default function Home() {
         </div>
       )}
       {toast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[70] max-w-[90vw] bg-zinc-100 text-zinc-900 text-sm px-4 py-2.5 rounded-lg shadow-lg">
-          {toast}
+        <div className="fixed bottom-6 inset-x-0 z-[70] flex justify-center px-4 pointer-events-none">
+          <div className="bg-zinc-100 text-zinc-900 text-sm px-4 py-2.5 rounded-lg shadow-lg">{toast}</div>
         </div>
       )}
     </>
@@ -1641,6 +1666,8 @@ export default function Home() {
               </button>
 
               <div className="grid grid-cols-2 gap-3">
+                <p className="text-sm text-zinc-300 -mb-2">Valor total (R$)</p>
+                <p className="text-sm text-zinc-300 -mb-2">Forma de pagamento</p>
                 <input
                   placeholder="Valor total (R$)"
                   inputMode="decimal"
@@ -1661,6 +1688,7 @@ export default function Home() {
                 </select>
               </div>
               <PagamentosOS ordem={current} pagamentos={pagamentos} onChanged={loadPagamentos} />
+              <p className="text-sm text-zinc-300 -mb-2">Garantia (dias)</p>
               <input
                 placeholder="Garantia (dias)"
                 inputMode="numeric"
@@ -1784,26 +1812,12 @@ export default function Home() {
       {overlays}
       <div className="max-w-2xl mx-auto">
       <div className="sticky top-0 bg-zinc-950 border-b border-zinc-800 px-4 pt-4 pb-3 z-10">
-        <div className="flex items-center justify-between mb-3">
-          <h1 className="text-lg font-medium">Ordens de serviço</h1>
-          <div className="flex items-center gap-2">
-            {pushStatus === "off" && (
-              <button
-                onClick={enablePush}
-                className="text-amber-400 text-xs px-2 border border-amber-800 rounded-lg py-1"
-              >
-                🔔 Ativar avisos
-              </button>
-            )}
-            <button
-              onClick={openColeta}
-              className="border border-zinc-700 text-zinc-300 text-sm font-medium px-3 py-1.5 rounded-lg"
-            >
-              🏢 Coleta
-            </button>
+        <div className="flex items-center justify-between gap-3 mb-3">
+          <h1 className="text-lg font-medium whitespace-nowrap">Ordens de serviço</h1>
+          <div className="flex items-center gap-1 shrink-0">
             <button
               onClick={openNew}
-              className="bg-amber-500 text-zinc-950 text-sm font-medium px-3 py-1.5 rounded-lg"
+              className="bg-amber-500 text-zinc-950 text-sm font-medium px-3 py-1.5 rounded-lg whitespace-nowrap"
             >
               + Nova OS
             </button>
@@ -1812,11 +1826,31 @@ export default function Home() {
                 await fetch("/api/logout", { method: "POST" });
                 window.location.href = "/login";
               }}
-              className="text-zinc-400 text-xs px-2"
+              className="text-zinc-400 text-sm px-2 py-1.5"
             >
               Sair
             </button>
           </div>
+        </div>
+        <div className="flex gap-2 overflow-x-auto -mx-4 px-4 pb-3">
+          {[
+            { label: "🏢 Coleta", onClick: openColeta },
+            { label: "📊 Painel", onClick: () => setShowDashboard(true) },
+            { label: "💾 Backup", onClick: fazerBackup, disabled: !!backupMsg },
+            { label: "⬇ CSV", onClick: () => exportCsv(filtered) },
+            ...(pushStatus === "off" ? [{ label: "🔔 Ativar avisos", onClick: enablePush, destaque: true }] : []),
+          ].map((b) => (
+            <button
+              key={b.label}
+              onClick={b.onClick}
+              disabled={b.disabled}
+              className={`shrink-0 whitespace-nowrap text-sm px-3 py-1.5 rounded-full border disabled:opacity-50 ${
+                b.destaque ? "border-amber-700 text-amber-300" : "border-zinc-700 text-zinc-200"
+              }`}
+            >
+              {b.label}
+            </button>
+          ))}
         </div>
         <input
           placeholder="Buscar por cliente, aparelho, telefone, CPF, IMEI ou número"
@@ -1824,25 +1858,36 @@ export default function Home() {
           onChange={(e) => setQuery(e.target.value)}
           className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-sm placeholder-zinc-500 focus:outline-none focus:border-amber-500 mb-3"
         />
-        <div className="flex items-center justify-between mb-2">
-          <label className="flex items-center gap-2 text-xs text-zinc-400">
+        <div className="mb-2">
+          <label className="flex items-center gap-2 text-sm text-zinc-300">
             <input
               type="checkbox"
               checked={!hideDelivered}
               onChange={(e) => setHideDelivered(!e.target.checked)}
-              className="accent-amber-500"
+              className="accent-amber-500 w-4 h-4"
             />
             Mostrar entregues/canceladas
           </label>
-          <div className="flex items-center gap-3">
-            <button onClick={() => setShowDashboard(true)} className="text-xs text-zinc-400 underline">
-              Painel
-            </button>
-            <button onClick={() => exportCsv(filtered)} className="text-xs text-zinc-400 underline">
-              Exportar CSV
-            </button>
-          </div>
         </div>
+        {backupMsg ? (
+          <div className="mb-2 rounded-lg border border-zinc-600 bg-zinc-900 px-3 py-2 text-sm text-zinc-200">
+            {backupMsg} <span className="text-zinc-400">Não feche esta tela.</span>
+          </div>
+        ) : (
+          diasBackup !== undefined &&
+          (diasBackup === null || diasBackup >= 30) && (
+            <div className="mb-2 rounded-lg border border-amber-600 bg-amber-950/40 px-3 py-2 flex items-center justify-between gap-3">
+              <p className="text-sm text-amber-200">
+                {diasBackup === null
+                  ? "Você ainda não fez nenhum backup neste computador."
+                  : `Faz ${diasBackup} dias desde o último backup.`}
+              </p>
+              <button onClick={fazerBackup} className="shrink-0 bg-amber-500 text-zinc-950 text-sm font-medium px-3 py-1.5 rounded-lg">
+                Fazer agora
+              </button>
+            </div>
+          )
+        )}
         <div className="flex gap-2 overflow-x-auto pb-1 -mx-4 px-4 mb-2">
           {[
             { id: "todos", label: "Todos" },
