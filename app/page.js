@@ -360,6 +360,323 @@ function termoFormatacaoOpcoes(order) {
   ];
 }
 
+// ---------- Painel: fechamento por dia / semana / mês ----------
+function parseMoney(v) {
+  let t = String(v ?? "").replace(/[^\d,.-]/g, "");
+  if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+  return parseFloat(t) || 0;
+}
+
+function fmtMoney(n) {
+  return (Number(n) || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+// Semana = segunda a domingo. offset 0 = período atual, -1 = anterior, etc.
+function periodoRange(tipo, offset = 0, base = new Date()) {
+  const d = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+  let start;
+  let end;
+  if (tipo === "dia") {
+    start = new Date(d);
+    start.setDate(d.getDate() + offset);
+    end = new Date(start);
+    end.setDate(start.getDate() + 1);
+  } else if (tipo === "semana") {
+    const dow = (d.getDay() + 6) % 7;
+    start = new Date(d);
+    start.setDate(d.getDate() - dow + offset * 7);
+    end = new Date(start);
+    end.setDate(start.getDate() + 7);
+  } else {
+    start = new Date(d.getFullYear(), d.getMonth() + offset, 1);
+    end = new Date(d.getFullYear(), d.getMonth() + offset + 1, 1);
+  }
+  return { start, end };
+}
+
+function periodoLabel(tipo, offset, base = new Date()) {
+  const { start, end } = periodoRange(tipo, offset, base);
+  const dm = (dt) => `${String(dt.getDate()).padStart(2, "0")}/${String(dt.getMonth() + 1).padStart(2, "0")}`;
+  if (tipo === "dia") {
+    const nome = start.toLocaleDateString("pt-BR", { weekday: "long" });
+    const data = start.toLocaleDateString("pt-BR");
+    if (offset === 0) return `Hoje, ${nome} ${data}`;
+    if (offset === -1) return `Ontem, ${nome} ${data}`;
+    return `${nome} ${data}`;
+  }
+  if (tipo === "semana") {
+    const last = new Date(end);
+    last.setDate(end.getDate() - 1);
+    return `Semana de ${dm(start)} a ${dm(last)}/${last.getFullYear()}`;
+  }
+  return start.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+}
+
+function periodoLabelCurto(tipo, offset, base = new Date()) {
+  const { start } = periodoRange(tipo, offset, base);
+  if (tipo === "dia") return start.toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "");
+  if (tipo === "semana") return `${String(start.getDate()).padStart(2, "0")}/${String(start.getMonth() + 1).padStart(2, "0")}`;
+  return start.toLocaleDateString("pt-BR", { month: "short" }).replace(".", "");
+}
+
+function servicosDaOS(o) {
+  const itens = (o.itens_servico || []).filter((it) => (it.descricao || "").trim() || it.preco);
+  if (itens.length > 0) {
+    return itens.map((it) => ({ nome: (it.descricao || "").trim() || "Serviço", valor: parseMoney(it.preco) }));
+  }
+  const nome = (o.servico || "").trim() || "Serviço não detalhado";
+  return [{ nome, valor: parseMoney(o.valor_pago) }];
+}
+
+function resumoPeriodo(list, start, end) {
+  const t0 = start.getTime();
+  const t1 = end.getTime();
+  const dentro = (v) => {
+    if (!v) return false;
+    const t = new Date(v).getTime();
+    return t >= t0 && t < t1;
+  };
+  const pagas = (list || [])
+    .filter((o) => dentro(o.data_pagamento))
+    .sort((a, b) => new Date(b.data_pagamento) - new Date(a.data_pagamento));
+  const total = pagas.reduce((sum, o) => sum + parseMoney(o.valor_pago), 0);
+  const abertas = (list || []).filter((o) => dentro(o.created_at));
+
+  const porForma = {};
+  pagas.forEach((o) => {
+    const k = o.forma_pagamento || "outro";
+    if (!porForma[k]) porForma[k] = { total: 0, qtd: 0 };
+    porForma[k].total += parseMoney(o.valor_pago);
+    porForma[k].qtd += 1;
+  });
+
+  const tally = {};
+  pagas.forEach((o) => {
+    servicosDaOS(o).forEach((sv) => {
+      if (!tally[sv.nome]) tally[sv.nome] = { qtd: 0, valor: 0 };
+      tally[sv.nome].qtd += 1;
+      tally[sv.nome].valor += sv.valor;
+    });
+  });
+  const servicos = Object.entries(tally)
+    .map(([nome, v]) => ({ nome, ...v }))
+    .sort((a, b) => b.qtd - a.qtd || b.valor - a.valor);
+
+  return {
+    pagas,
+    total,
+    qtd: pagas.length,
+    ticket: pagas.length ? total / pagas.length : 0,
+    abertas,
+    porForma,
+    servicos,
+  };
+}
+
+function montarFechamento(list, tipo, offset, base = new Date()) {
+  const { start, end } = periodoRange(tipo, offset, base);
+  const atual = resumoPeriodo(list, start, end);
+  const ant = periodoRange(tipo, offset - 1, base);
+  const anterior = resumoPeriodo(list, ant.start, ant.end);
+  return {
+    tipo,
+    offset,
+    titulo: periodoLabel(tipo, offset, base),
+    emAndamento: offset === 0,
+    start,
+    end,
+    atual,
+    anterior,
+  };
+}
+
+function tendenciaPeriodos(list, tipo, offset, base = new Date()) {
+  const n = tipo === "mes" ? 6 : tipo === "semana" ? 8 : 7;
+  const out = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const off = offset - i;
+    const { start, end } = periodoRange(tipo, off, base);
+    const r = resumoPeriodo(list, start, end);
+    out.push({ offset: off, label: periodoLabelCurto(tipo, off, base), total: r.total, qtd: r.qtd });
+  }
+  return out;
+}
+
+function variacao(atual, anterior) {
+  if (!anterior) return atual > 0 ? { novo: true } : { zero: true };
+  const pct = ((atual - anterior) / anterior) * 100;
+  return { pct, diff: atual - anterior };
+}
+
+function fechamentoTitulo(tipo) {
+  return tipo === "dia" ? "FECHAMENTO DO DIA" : tipo === "semana" ? "FECHAMENTO DA SEMANA" : "FECHAMENTO DO MÊS";
+}
+
+function exportFechamentoCsv(fech) {
+  const escape = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const headers = ["data_pagamento", "os", "cliente", "aparelho", "servicos", "forma_pagamento", "valor"];
+  const rows = fech.atual.pagas.map((o) =>
+    [
+      new Date(o.data_pagamento).toLocaleString("pt-BR"),
+      o.numero,
+      o.cliente,
+      o.aparelho,
+      servicosDaOS(o)
+        .map((sv) => sv.nome)
+        .join(" + "),
+      PAGAMENTO_LABELS[o.forma_pagamento] || "",
+      fmtMoney(parseMoney(o.valor_pago)),
+    ]
+      .map(escape)
+      .join(",")
+  );
+  const csv = [headers.join(","), ...rows].join("\n");
+  const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `fechamento-${fech.tipo}-${fech.start.toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function buildFechamentoText(fech) {
+  const eq = "================================";
+  const W = 32;
+  const col = (l, r) => {
+    const left = String(l);
+    const right = String(r);
+    const gap = Math.max(1, W - left.length - right.length);
+    return left + " ".repeat(gap) + right;
+  };
+  const a = fech.atual;
+  const lines = [];
+  lines.push(...storeHeaderLines());
+  lines.push(fechamentoTitulo(fech.tipo).normalize("NFD").replace(/[̀-ͯ]/g, ""));
+  lines.push(...wrapText(fech.titulo, W));
+  const { data: d, hora: h } = formatDateBR(new Date());
+  lines.push(`Emitido: ${d} ${h}`);
+  if (fech.emAndamento) lines.push("(periodo em andamento)");
+  lines.push(eq);
+  lines.push(col("RECEBIDO", `R$ ${fmtMoney(a.total)}`));
+  lines.push(col("Consertos pagos", String(a.qtd)));
+  lines.push(col("Ticket medio", `R$ ${fmtMoney(a.ticket)}`));
+  lines.push(col("OS abertas", String(a.abertas.length)));
+  lines.push(col("Periodo anterior", `R$ ${fmtMoney(fech.anterior.total)}`));
+  lines.push(eq);
+  const formas = Object.entries(a.porForma);
+  if (formas.length) {
+    lines.push("POR FORMA DE PAGAMENTO");
+    formas.forEach(([k, v]) => lines.push(col(`${PAGAMENTO_LABELS[k] || "Outro"} (${v.qtd})`, `R$ ${fmtMoney(v.total)}`)));
+    lines.push(eq);
+  }
+  if (a.servicos.length) {
+    lines.push("SERVICOS FEITOS");
+    a.servicos.forEach((sv) => {
+      const nome = wrapText(`${sv.qtd}x ${sv.nome}`, W - 11);
+      lines.push(col(nome[0], `R$ ${fmtMoney(sv.valor)}`));
+      nome.slice(1).forEach((l) => lines.push(`   ${l}`));
+    });
+    lines.push(eq);
+  }
+  if (a.pagas.length) {
+    lines.push("DETALHE");
+    a.pagas.forEach((o) => {
+      const dt = new Date(o.data_pagamento);
+      const quando =
+        fech.tipo === "dia"
+          ? dt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+          : dt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+      lines.push(col(`OS ${o.numero} ${quando}`, `R$ ${fmtMoney(parseMoney(o.valor_pago))}`));
+      lines.push(...wrapText(`${o.cliente || "Cliente"} - ${servicosDaOS(o).map((sv) => sv.nome).join(" + ")}`, W - 2).map((l) => `  ${l}`));
+    });
+    lines.push(eq);
+  } else {
+    lines.push("Nenhum pagamento no periodo.");
+    lines.push(eq);
+  }
+  return lines.join("\n");
+}
+
+function printFechamentoThermalDirect(fech) {
+  const b64 = btoa(unescape(encodeURIComponent(buildFechamentoText(fech))));
+  window.location.href = `rawbt:base64,${b64}`;
+}
+
+function printFechamento(fech, size = "a4") {
+  const win = window.open("", "_blank");
+  if (!win) {
+    alert("O navegador bloqueou a janela de impressão. Permita pop-ups pra este site e tente de novo.");
+    return;
+  }
+  const a = fech.atual;
+  const { data: dataStr, hora: horaStr } = formatDateBR(new Date());
+  const linha = (l, r, bold) =>
+    `<div class="row${bold ? " total" : ""}"><span>${l}</span><span>${r}</span></div>`;
+  const formasHtml = Object.entries(a.porForma)
+    .map(([k, v]) => linha(`${PAGAMENTO_LABELS[k] || "Outro"} (${v.qtd})`, `R$ ${fmtMoney(v.total)}`))
+    .join("");
+  const servHtml = a.servicos
+    .map((sv) => linha(`${sv.qtd}x ${sv.nome}`, `R$ ${fmtMoney(sv.valor)}`))
+    .join("");
+  const detHtml = a.pagas
+    .map((o) => {
+      const dt = new Date(o.data_pagamento);
+      const quando =
+        fech.tipo === "dia"
+          ? dt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+          : dt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+      return `<div class="det">${linha(`OS #${o.numero} · ${quando}`, `R$ ${fmtMoney(parseMoney(o.valor_pago))}`)}<div class="muted">${o.cliente || "Cliente"} — ${servicosDaOS(o)
+        .map((sv) => sv.nome)
+        .join(" + ")} · ${PAGAMENTO_LABELS[o.forma_pagamento] || "-"}</div></div>`;
+    })
+    .join("");
+  win.document.write(`
+    <html>
+    <head>
+      <title>${fechamentoTitulo(fech.tipo)} - ${fech.titulo}</title>
+      <meta charset="utf-8" />
+      <style>
+        * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+        body { font-family: Arial, Helvetica, sans-serif; color: #000; margin: 0; }
+        .titulo { text-align: center; font-weight: bold; font-size: 15px; border-top: 1px dashed #333; border-bottom: 1px dashed #333; padding: 6px 0; margin: 10px 0 4px; }
+        .sub { text-align: center; margin-bottom: 10px; font-size: 13px; }
+        .section { margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #ddd; }
+        .label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 4px; font-weight: 600; }
+        .row { display: flex; justify-content: space-between; gap: 8px; font-size: 15px; margin-bottom: 3px; }
+        .row span:last-child { white-space: nowrap; }
+        .total { font-weight: bold; }
+        .det { margin-bottom: 6px; }
+        .muted { font-size: 12px; color: #333; }
+        ${paperCss(size)}
+      </style>
+    </head>
+    <body>
+      ${storeHeaderHtml()}
+      <div class="titulo">${fechamentoTitulo(fech.tipo)}</div>
+      <div class="sub">${fech.titulo}<br/>Emitido em ${dataStr} ${horaStr}${fech.emAndamento ? " · período em andamento" : ""}</div>
+
+      <div class="section">
+        ${linha("Recebido", `R$ ${fmtMoney(a.total)}`, true)}
+        ${linha("Consertos pagos", String(a.qtd))}
+        ${linha("Ticket médio", `R$ ${fmtMoney(a.ticket)}`)}
+        ${linha("OS abertas", String(a.abertas.length))}
+        ${linha("Período anterior", `R$ ${fmtMoney(fech.anterior.total)}`)}
+      </div>
+      ${formasHtml ? `<div class="section"><div class="label">Por forma de pagamento</div>${formasHtml}</div>` : ""}
+      ${servHtml ? `<div class="section"><div class="label">Serviços feitos</div>${servHtml}</div>` : ""}
+      <div class="section" style="border-bottom:none;">
+        <div class="label">Detalhe</div>
+        ${detHtml || "<div>Nenhum pagamento no período.</div>"}
+      </div>
+    </body>
+    </html>
+  `);
+  win.document.close();
+  win.focus();
+  setTimeout(() => win.print(), 250);
+}
+
 function buildReceiptText(order, variant) {
   const sep = "--------------------------------";
   const lines = [];
@@ -1370,6 +1687,8 @@ export default function Home() {
   const [autofillNotice, setAutofillNotice] = useState("");
   const [clienteSugField, setClienteSugField] = useState(null); // null | "cliente" | "telefone" | "cpf"
   const [showDashboard, setShowDashboard] = useState(false);
+  const [painelTipo, setPainelTipo] = useState("dia"); // dia | semana | mes
+  const [painelOffset, setPainelOffset] = useState(0); // 0 = atual, -1 = anterior...
   const [pushStatus, setPushStatus] = useState("checking"); // checking | off | on | unsupported
   const [metaFaturamento, setMetaFaturamento] = useState("");
   const [metaInput, setMetaInput] = useState("");
@@ -1909,39 +2228,6 @@ export default function Home() {
     const hist = order.status_history || [];
     if (hist.length > 0) return hist[hist.length - 1].at;
     return order.created_at;
-  }
-
-  function computeDashboard(list) {
-    const now = new Date();
-    const inThisMonth = (dateStr) => {
-      if (!dateStr) return false;
-      const d = new Date(dateStr);
-      return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
-    };
-    const monthOrders = list.filter((o) => inThisMonth(o.created_at));
-    const statusCounts = STATUS.reduce((acc, s) => {
-      acc[s.id] = monthOrders.filter((o) => o.status === s.id).length;
-      return acc;
-    }, {});
-    const faturamento = list
-      .filter((o) => inThisMonth(o.data_pagamento))
-      .reduce((sum, o) => sum + (parseFloat(String(o.valor_pago).replace(",", ".")) || 0), 0);
-    const tally = {};
-    list.forEach((o) => {
-      const itens =
-        (o.itens_servico || []).length > 0
-          ? o.itens_servico
-          : o.servico
-          ? [{ descricao: o.servico }]
-          : [];
-      itens.forEach((it) => {
-        const key = (it.descricao || "").trim();
-        if (!key) return;
-        tally[key] = (tally[key] || 0) + 1;
-      });
-    });
-    const topServicos = Object.entries(tally).sort((a, b) => b[1] - a[1]).slice(0, 5);
-    return { totalMes: monthOrders.length, statusCounts, faturamento, topServicos };
   }
 
   const stalledOrders = (orders || []).filter(
@@ -3275,50 +3561,142 @@ export default function Home() {
       {showDashboard && (
         <div
           onClick={() => setShowDashboard(false)}
-          className="fixed inset-0 bg-black/70 z-50 flex items-end justify-center"
+          className="fixed inset-0 bg-black/70 z-50 flex items-end sm:items-center justify-center"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-zinc-900 border-t border-zinc-800 rounded-t-2xl p-4 space-y-4 max-h-[85vh] overflow-y-auto"
+            className="w-full max-w-2xl bg-zinc-900 border border-zinc-800 rounded-t-2xl sm:rounded-2xl p-4 space-y-4 max-h-[92vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
-              <p className="text-sm font-medium">Painel do mês</p>
+              <p className="text-sm font-medium">Painel · Fechamento</p>
               <button onClick={() => setShowDashboard(false)} className="text-zinc-500 text-sm">
                 Fechar
               </button>
             </div>
             {(() => {
-              const d = computeDashboard(orders || []);
+              const fech = montarFechamento(orders || [], painelTipo, painelOffset);
+              const a = fech.atual;
+              const vsNome = { dia: "dia anterior", semana: "semana anterior", mes: "mês anterior" }[painelTipo];
+              const trend = tendenciaPeriodos(orders || [], painelTipo, painelOffset);
+              const maxTrend = Math.max(1, ...trend.map((t) => t.total));
+              const Delta = ({ atual, anterior, money }) => {
+                const v = variacao(atual, anterior);
+                if (v.zero) return <p className="text-xs text-zinc-600 mt-1">sem movimento nos dois períodos</p>;
+                if (v.novo)
+                  return <p className="text-xs text-emerald-400 mt-1">novo · {vsNome} sem movimento</p>;
+                const up = v.diff >= 0;
+                return (
+                  <p className={`text-xs mt-1 ${up ? "text-emerald-400" : "text-red-400"}`}>
+                    {up ? "▲" : "▼"} {Math.abs(v.pct).toFixed(0)}% vs {vsNome} (
+                    {money ? `R$ ${fmtMoney(anterior)}` : anterior})
+                  </p>
+                );
+              };
+              const abertasPorStatus = STATUS.map((st) => ({
+                ...st,
+                n: a.abertas.filter((o) => o.status === st.id).length,
+              })).filter((st) => st.n > 0);
               return (
                 <>
-                  <div className="bg-zinc-800 rounded-lg p-3">
-                    <p className="text-xs text-zinc-500">OS abertas este mês</p>
-                    <p className="text-2xl font-medium">{d.totalMes}</p>
+                  <div className="flex gap-1.5">
+                    {[
+                      { id: "dia", label: "Dia" },
+                      { id: "semana", label: "Semana" },
+                      { id: "mes", label: "Mês" },
+                    ].map((t) => (
+                      <button
+                        key={t.id}
+                        onClick={() => {
+                          setPainelTipo(t.id);
+                          setPainelOffset(0);
+                        }}
+                        className={`flex-1 text-sm py-2 rounded-lg border ${
+                          painelTipo === t.id
+                            ? "bg-amber-500 border-amber-500 text-zinc-950 font-medium"
+                            : "bg-zinc-800 border-zinc-700 text-zinc-300"
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
                   </div>
-                  <div className="bg-zinc-800 rounded-lg p-3">
-                    <p className="text-xs text-zinc-500">Faturamento recebido este mês</p>
-                    <p className="text-2xl font-medium text-emerald-400">
-                      R$ {d.faturamento.toFixed(2).replace(".", ",")}
-                    </p>
-                    {metaFaturamento && parseFloat(metaFaturamento.replace(",", ".")) > 0 && (
-                      <div className="mt-2">
-                        <div className="w-full h-2 bg-zinc-700 rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-emerald-500"
-                            style={{
-                              width: `${Math.min(
-                                100,
-                                (d.faturamento / parseFloat(metaFaturamento.replace(",", "."))) * 100
-                              )}%`,
-                            }}
-                          />
-                        </div>
-                        <p className="text-xs text-zinc-500 mt-1">
-                          Meta: R$ {metaFaturamento}
-                        </p>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      onClick={() => setPainelOffset(painelOffset - 1)}
+                      className="w-10 h-10 rounded-lg bg-zinc-800 text-zinc-200 text-lg"
+                      aria-label="Período anterior"
+                    >
+                      ◀
+                    </button>
+                    <div className="text-center flex-1">
+                      <p className="text-sm font-medium capitalize">{fech.titulo}</p>
+                      {painelOffset !== 0 ? (
+                        <button onClick={() => setPainelOffset(0)} className="text-xs text-amber-400 underline">
+                          voltar para o atual
+                        </button>
+                      ) : (
+                        <p className="text-xs text-zinc-600">período em andamento</p>
+                      )}
+                    </div>
+                    <button
+                      onClick={() => setPainelOffset(Math.min(0, painelOffset + 1))}
+                      disabled={painelOffset >= 0}
+                      className="w-10 h-10 rounded-lg bg-zinc-800 text-zinc-200 text-lg disabled:opacity-30"
+                      aria-label="Próximo período"
+                    >
+                      ▶
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="bg-zinc-800 rounded-lg p-3 col-span-2">
+                      <p className="text-xs text-zinc-500">Faturamento recebido</p>
+                      <p className="text-3xl font-medium text-emerald-400">R$ {fmtMoney(a.total)}</p>
+                      <Delta atual={a.total} anterior={fech.anterior.total} money />
+                      {painelTipo === "mes" &&
+                        painelOffset === 0 &&
+                        metaFaturamento &&
+                        parseMoney(metaFaturamento) > 0 && (
+                          <div className="mt-2">
+                            <div className="w-full h-2 bg-zinc-700 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-emerald-500"
+                                style={{ width: `${Math.min(100, (a.total / parseMoney(metaFaturamento)) * 100)}%` }}
+                              />
+                            </div>
+                            <p className="text-xs text-zinc-500 mt-1">Meta: R$ {metaFaturamento}</p>
+                          </div>
+                        )}
+                    </div>
+                    <div className="bg-zinc-800 rounded-lg p-3">
+                      <p className="text-xs text-zinc-500">Consertos pagos</p>
+                      <p className="text-2xl font-medium">{a.qtd}</p>
+                      <Delta atual={a.qtd} anterior={fech.anterior.qtd} />
+                    </div>
+                    <div className="bg-zinc-800 rounded-lg p-3">
+                      <p className="text-xs text-zinc-500">Ticket médio</p>
+                      <p className="text-2xl font-medium">R$ {fmtMoney(a.ticket)}</p>
+                      <Delta atual={a.ticket} anterior={fech.anterior.ticket} money />
+                    </div>
+                    <div className="bg-zinc-800 rounded-lg p-3 col-span-2 flex items-center justify-between">
+                      <div>
+                        <p className="text-xs text-zinc-500">OS abertas (entradas) no período</p>
+                        <p className="text-2xl font-medium">{a.abertas.length}</p>
                       </div>
-                    )}
-                    <div className="flex gap-2 mt-2">
+                      <div className="text-right space-y-0.5">
+                        {abertasPorStatus.map((st) => (
+                          <p key={st.id} className="text-xs text-zinc-400 flex items-center justify-end gap-1.5">
+                            <span className={`w-1.5 h-1.5 rounded-full ${st.dot}`} />
+                            {st.label}: {st.n}
+                          </p>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {painelTipo === "mes" && painelOffset === 0 && (
+                    <div className="flex gap-2">
                       <input
                         placeholder="Definir meta do mês (R$)"
                         inputMode="decimal"
@@ -3326,39 +3704,123 @@ export default function Home() {
                         onChange={(e) => setMetaInput(e.target.value)}
                         className="flex-1 bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1.5 text-xs placeholder-zinc-600 focus:outline-none focus:border-amber-500"
                       />
-                      <button
-                        onClick={saveMeta}
-                        className="text-xs bg-zinc-700 text-zinc-100 px-3 rounded-lg"
-                      >
+                      <button onClick={saveMeta} className="text-xs bg-zinc-700 text-zinc-100 px-3 rounded-lg">
                         Salvar
                       </button>
                     </div>
+                  )}
+
+                  <div className="space-y-2">
+                    <p className="text-xs uppercase tracking-wide text-zinc-500">
+                      Comparação ({painelTipo === "dia" ? "últimos 7 dias" : painelTipo === "semana" ? "últimas 8 semanas" : "últimos 6 meses"})
+                    </p>
+                    <div className="flex items-end gap-1.5 h-28">
+                      {trend.map((t) => {
+                        const sel = t.offset === painelOffset;
+                        return (
+                          <button
+                            key={t.offset}
+                            onClick={() => setPainelOffset(t.offset)}
+                            className="flex-1 flex flex-col items-center justify-end h-full gap-1 min-w-0"
+                            title={`R$ ${fmtMoney(t.total)} · ${t.qtd} conserto(s)`}
+                          >
+                            <span className="text-[10px] text-zinc-500 leading-none truncate max-w-full">
+                              {t.total > 0 ? Math.round(t.total) : ""}
+                            </span>
+                            <span
+                              className={`w-full rounded-t ${sel ? "bg-amber-500" : "bg-zinc-600"}`}
+                              style={{ height: `${Math.max(t.total > 0 ? 4 : 1, (t.total / maxTrend) * 70)}%` }}
+                            />
+                            <span className={`text-[10px] leading-none ${sel ? "text-amber-400" : "text-zinc-500"}`}>
+                              {t.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[11px] text-zinc-600">Toque numa barra para ver aquele período. Valores em R$.</p>
                   </div>
-                  <div className="space-y-1.5">
-                    <p className="text-xs uppercase tracking-wide text-zinc-500">Por status (este mês)</p>
-                    {STATUS.map((s) => (
-                      <div key={s.id} className="flex justify-between text-sm">
-                        <span className="flex items-center gap-2">
-                          <span className={`w-1.5 h-1.5 rounded-full ${s.dot}`} />
-                          {s.label}
-                        </span>
-                        <span className="text-zinc-400">{d.statusCounts[s.id] || 0}</span>
-                      </div>
-                    ))}
-                  </div>
-                  {d.topServicos.length > 0 && (
+
+                  {Object.keys(a.porForma).length > 0 && (
                     <div className="space-y-1.5">
-                      <p className="text-xs uppercase tracking-wide text-zinc-500">
-                        Serviços mais feitos (todo o período)
-                      </p>
-                      {d.topServicos.map(([nome, count]) => (
-                        <div key={nome} className="flex justify-between text-sm">
-                          <span>{nome}</span>
-                          <span className="text-zinc-400">{count}x</span>
+                      <p className="text-xs uppercase tracking-wide text-zinc-500">Por forma de pagamento</p>
+                      {Object.entries(a.porForma).map(([k, v]) => (
+                        <div key={k} className="flex justify-between text-sm">
+                          <span>
+                            {PAGAMENTO_LABELS[k] || "Outro"} <span className="text-zinc-500">({v.qtd})</span>
+                          </span>
+                          <span className="text-zinc-300">R$ {fmtMoney(v.total)}</span>
                         </div>
                       ))}
                     </div>
                   )}
+
+                  {a.servicos.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-xs uppercase tracking-wide text-zinc-500">Serviços feitos</p>
+                      {a.servicos.map((sv) => (
+                        <div key={sv.nome} className="flex justify-between gap-3 text-sm">
+                          <span className="min-w-0">
+                            <span className="text-zinc-500">{sv.qtd}x</span> {sv.nome}
+                          </span>
+                          <span className="text-zinc-300 shrink-0">R$ {fmtMoney(sv.valor)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <p className="text-xs uppercase tracking-wide text-zinc-500">Detalhe dos pagamentos</p>
+                    {a.pagas.length === 0 && <p className="text-sm text-zinc-600">Nenhum pagamento neste período.</p>}
+                    {a.pagas.map((o) => {
+                      const dt = new Date(o.data_pagamento);
+                      return (
+                        <div key={o.id} className="bg-zinc-800/60 rounded-lg px-3 py-2">
+                          <div className="flex justify-between text-sm">
+                            <span>
+                              OS #{o.numero} · {o.cliente || "Cliente"}
+                            </span>
+                            <span className="text-emerald-400">R$ {fmtMoney(parseMoney(o.valor_pago))}</span>
+                          </div>
+                          <p className="text-xs text-zinc-500">
+                            {painelTipo === "dia"
+                              ? dt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+                              : dt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}{" "}
+                            · {servicosDaOS(o).map((sv) => sv.nome).join(" + ")} ·{" "}
+                            {PAGAMENTO_LABELS[o.forma_pagamento] || "-"}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="space-y-2 pt-1">
+                    <p className="text-xs uppercase tracking-wide text-zinc-500">Imprimir fechamento</p>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {[
+                        { id: "a4", label: "A4" },
+                        { id: "80mm", label: "80mm" },
+                        { id: "58mm", label: "58mm" },
+                        { id: "rawbt", label: "RawBT" },
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          onClick={() =>
+                            opt.id === "rawbt" ? printFechamentoThermalDirect(fech) : printFechamento(fech, opt.id)
+                          }
+                          className="bg-zinc-800 text-zinc-100 text-sm py-2 rounded-lg"
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      onClick={() => exportFechamentoCsv(fech)}
+                      className="w-full border border-zinc-700 text-zinc-300 text-sm py-2 rounded-lg"
+                    >
+                      Baixar planilha (CSV) deste período
+                    </button>
+                  </div>
                 </>
               );
             })()}
