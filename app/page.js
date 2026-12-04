@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import { avisar, STATUS, checklistTemGrupos, checklistMarcados, IMEI_RESULTADO, statusInfo, uid, emptyOrder, formatCpf, formatCnpj, whatsappLink, exportCsv, parseMoney, fmtMoney, PAGAMENTO_LABELS } from "@/lib/ordem";
-import { printThermalDirect, printPaymentReceipt, printCustomerReceipt, printOrder, printDeliveryTerm, printImeiProof } from "@/lib/impressao";
+import { printPaymentReceipt, printCustomerReceipt, printOrder, printDeliveryTerm, printImeiProof } from "@/lib/impressao";
 import BarcodeScannerModal from "@/components/BarcodeScannerModal";
 import Painel from "@/components/Painel";
 import { baixarBackup, diasDesdeUltimoBackup } from "@/lib/backup";
@@ -23,7 +23,7 @@ export default function Home() {
   const [viewingPhoto, setViewingPhoto] = useState(null);
   const [hideDelivered, setHideDelivered] = useState(true);
   const [deleting, setDeleting] = useState(false);
-  const [printChoice, setPrintChoice] = useState(null);
+  const [printMenu, setPrintMenu] = useState(false);
   const [autofillNotice, setAutofillNotice] = useState("");
   const [clienteSugField, setClienteSugField] = useState(null); // null | "cliente" | "telefone" | "cpf"
   const [showDashboard, setShowDashboard] = useState(false);
@@ -960,28 +960,6 @@ export default function Home() {
         {current.id && (
           <div className="px-4 pt-3 space-y-2">
             <div className="flex gap-2">
-              <button
-                onClick={() => setPrintChoice("interno")}
-                className="flex-1 border border-zinc-700 text-zinc-300 text-sm py-2 rounded-lg"
-              >
-                Imprimir (interno)
-              </button>
-              <button
-                onClick={() => setPrintChoice("cliente")}
-                className="flex-1 border border-zinc-700 text-zinc-300 text-sm py-2 rounded-lg"
-              >
-                Via do cliente (assinar)
-              </button>
-            </div>
-            {(current.imei || current.numero_serie) && (
-              <button
-                onClick={() => setPrintChoice("imei")}
-                className="w-full border border-zinc-700 text-zinc-300 text-sm py-2 rounded-lg"
-              >
-                Comprovante de conferência de IMEI
-              </button>
-            )}
-            <div className="flex gap-2">
               {waLink ? (
                 <button
                   onClick={() => {
@@ -1552,13 +1530,6 @@ export default function Home() {
                 />
               </div>
             )}
-            <button
-              type="button"
-              onClick={() => setPrintChoice("entrega")}
-              className="w-full border border-zinc-700 text-zinc-200 text-sm py-2.5 rounded-lg"
-            >
-              Imprimir termo de entrega
-            </button>
           </section>
 
           <section className="space-y-3">
@@ -1713,7 +1684,7 @@ export default function Home() {
                     });
                     setCurrent(updated);
                   } catch (e) {}
-                  setPrintChoice("pagamento");
+                  printPaymentReceipt(updated, "80mm");
                 }}
                 className="w-full bg-emerald-600 text-white text-sm font-medium py-2.5 rounded-lg"
               >
@@ -1723,49 +1694,41 @@ export default function Home() {
           )}
         </div>
 
-        {printChoice && (
-          <div
-            onClick={() => setPrintChoice(null)}
-            className="fixed inset-0 bg-black/70 z-50 flex items-end justify-center"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md bg-zinc-900 border-t border-zinc-800 rounded-t-2xl p-4 space-y-2"
+        {current.id && (
+          <div className="px-4 pb-8">
+            <button
+              onClick={() => setPrintMenu(true)}
+              className="w-full bg-amber-500 text-zinc-950 font-medium text-sm py-3 rounded-lg"
             >
-              <p className="text-sm text-zinc-400 text-center mb-2">Imprimir em qual formato?</p>
+              Imprimir
+            </button>
+          </div>
+        )}
+
+        {printMenu && (
+          <div onClick={() => setPrintMenu(false)} className="fixed inset-0 bg-black/70 z-50 flex items-end justify-center">
+            <div onClick={(e) => e.stopPropagation()} className="w-full max-w-md bg-zinc-900 border-t border-zinc-800 rounded-t-2xl p-4 space-y-2">
+              <p className="text-sm text-zinc-400 text-center mb-2">Imprimir (térmica 80mm)</p>
               {[
-                { id: "a4", label: "Folha A4" },
-                { id: "80mm", label: "Térmica 80mm" },
-                { id: "58mm", label: "Térmica 58mm" },
-                { id: "rawbt", label: "Direto na térmica (RawBT, sem escolher)" },
-              ].map((opt) => (
-                <button
-                  key={opt.id}
-                  onClick={() => {
-                    if (opt.id === "rawbt") {
-                      printThermalDirect(current, printChoice);
-                    } else if (printChoice === "interno") {
-                      printOrder(current, opt.id);
-                    } else if (printChoice === "pagamento") {
-                      printPaymentReceipt(current, opt.id);
-                    } else if (printChoice === "imei") {
-                      printImeiProof(current, opt.id);
-                    } else if (printChoice === "entrega") {
-                      printDeliveryTerm(current, opt.id);
-                    } else {
-                      printCustomerReceipt(current, opt.id);
-                    }
-                    setPrintChoice(null);
-                  }}
-                  className="w-full text-center bg-zinc-800 text-zinc-100 text-sm py-2.5 rounded-lg"
-                >
-                  {opt.label}
-                </button>
-              ))}
-              <button
-                onClick={() => setPrintChoice(null)}
-                className="w-full text-center text-zinc-400 text-sm py-2"
-              >
+                { label: "Via interna", fn: printOrder, show: true },
+                { label: "Via do cliente (assinar)", fn: printCustomerReceipt, show: true },
+                { label: "Conferência de IMEI", fn: printImeiProof, show: !!(current.imei || current.numero_serie) },
+                { label: "Termo de entrega", fn: printDeliveryTerm, show: true },
+              ]
+                .filter((d) => d.show)
+                .map((d) => (
+                  <button
+                    key={d.label}
+                    onClick={() => {
+                      d.fn(current, "80mm");
+                      setPrintMenu(false);
+                    }}
+                    className="w-full text-center bg-zinc-800 text-zinc-100 text-sm py-3 rounded-lg"
+                  >
+                    {d.label}
+                  </button>
+                ))}
+              <button onClick={() => setPrintMenu(false)} className="w-full text-center text-zinc-400 text-sm py-2">
                 Cancelar
               </button>
             </div>
