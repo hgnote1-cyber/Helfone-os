@@ -86,7 +86,7 @@ export default function PagamentosOS({ ordem, pagamentos, onChanged }) {
           onChange={(e) => setTipo(e.target.value)}
           className="bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-2 text-sm"
         >
-          <option value="sinal">Sinal / parcial</option>
+          <option value="sinal">Sinal</option>
           <option value="estorno">Estorno</option>
         </select>
         <input

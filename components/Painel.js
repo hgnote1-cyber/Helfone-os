@@ -10,7 +10,7 @@ import {
   tipoPagamentoLabel,
   exportFechamentoCsv,
 } from "@/lib/fechamento";
-import { printFechamento, printFechamentoThermalDirect } from "@/lib/impressao";
+import { printFechamento } from "@/lib/impressao";
 
 const ABAS = [
   { id: "dia", label: "Dia" },
@@ -23,6 +23,9 @@ function Delta({ atual, anterior, money, vsNome }) {
   const v = variacao(atual, anterior);
   if (v.zero) return <p className="text-sm text-zinc-400 mt-1">sem movimento nos dois períodos</p>;
   if (v.novo) return <p className="text-sm text-emerald-400 mt-1">novo · {vsNome} sem movimento</p>;
+  if (Math.abs(v.diff) < 0.005) {
+    return <p className="text-sm text-zinc-400 mt-1">= igual ao {vsNome} ({money ? `R$ ${fmtMoney(anterior)}` : anterior})</p>;
+  }
   const up = v.diff >= 0;
   return (
     <p className={`text-sm mt-1 ${up ? "text-emerald-400" : "text-red-400"}`}>
@@ -49,13 +52,13 @@ export default function Painel({ orders, pagamentos, metaFaturamento, metaInput,
     <div onClick={onClose} className="fixed inset-0 bg-black/70 z-50 flex items-end sm:items-center justify-center">
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl bg-zinc-900 border border-zinc-800 rounded-t-2xl sm:rounded-2xl p-4 space-y-4 max-h-[92vh] overflow-y-auto"
+        className="w-full max-w-2xl bg-zinc-900 text-zinc-100 border border-zinc-800 rounded-t-2xl sm:rounded-2xl p-4 space-y-4 max-h-[92vh] overflow-y-auto overscroll-contain"
       >
-        <div className="flex items-center justify-between">
-          <p className="text-base font-medium">Painel · Fechamento</p>
-          <button onClick={onClose} className="text-zinc-300 text-sm px-2 py-1">
-            Fechar
+        <div className="sticky top-0 z-10 -mx-4 -mt-4 px-4 py-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between gap-3 rounded-t-2xl">
+          <button onClick={onClose} className="flex items-center gap-1.5 text-base text-zinc-100 py-1 pr-3">
+            <span aria-hidden="true">←</span> Voltar
           </button>
+          <p className="text-base font-medium">Painel · Fechamento</p>
         </div>
 
         <div className="flex gap-1.5">
@@ -86,7 +89,7 @@ export default function Painel({ orders, pagamentos, metaFaturamento, metaInput,
             ◀
           </button>
           <div className="text-center flex-1">
-            <p className="text-base font-medium capitalize">{fech.titulo}</p>
+            <p className="text-base font-medium">{fech.titulo}</p>
             {offset !== 0 ? (
               <button onClick={() => setOffset(0)} className="text-sm text-amber-400 underline">
                 voltar para o atual
@@ -131,19 +134,19 @@ export default function Painel({ orders, pagamentos, metaFaturamento, metaInput,
             <p className="text-2xl font-medium">R$ {fmtMoney(a.ticket)}</p>
             <Delta atual={a.ticket} anterior={fech.anterior.ticket} money vsNome={vsNome} />
           </div>
-          <div className="bg-zinc-800 rounded-lg p-3 col-span-2 flex items-center justify-between gap-3">
-            <div>
-              <p className="text-sm text-zinc-300">OS abertas (entradas) no período</p>
-              <p className="text-2xl font-medium">{a.abertas.length}</p>
-            </div>
-            <div className="text-right space-y-0.5">
-              {abertasPorStatus.map((st) => (
-                <p key={st.id} className="text-sm text-zinc-300 flex items-center justify-end gap-1.5">
-                  <span className={`w-2 h-2 rounded-full ${st.dot}`} />
-                  {st.label}: {st.n}
-                </p>
-              ))}
-            </div>
+          <div className="bg-zinc-800 rounded-lg p-3 col-span-2">
+            <p className="text-sm text-zinc-300">OS abertas (entradas) no período</p>
+            <p className="text-2xl font-medium">{a.abertas.length}</p>
+            {abertasPorStatus.length > 0 && (
+              <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1">
+                {abertasPorStatus.map((st) => (
+                  <p key={st.id} className="text-sm text-zinc-300 flex items-center gap-1.5">
+                    <span className={`w-2 h-2 rounded-full ${st.dot}`} />
+                    {st.label}: {st.n}
+                  </p>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -246,29 +249,18 @@ export default function Painel({ orders, pagamentos, metaFaturamento, metaInput,
           })}
         </div>
 
-        <div className="space-y-2 pt-1">
-          <p className="text-sm uppercase tracking-wide text-zinc-400">Imprimir fechamento</p>
-          <div className="grid grid-cols-4 gap-1.5">
-            {[
-              { id: "a4", label: "A4" },
-              { id: "80mm", label: "80mm" },
-              { id: "58mm", label: "58mm" },
-              { id: "rawbt", label: "RawBT" },
-            ].map((opt) => (
-              <button
-                key={opt.id}
-                onClick={() => (opt.id === "rawbt" ? printFechamentoThermalDirect(fech) : printFechamento(fech, opt.id))}
-                className="bg-zinc-800 text-zinc-100 text-sm py-2.5 rounded-lg"
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+        <div className="grid grid-cols-2 gap-2 pt-2 border-t border-zinc-800">
+          <button
+            onClick={() => printFechamento(fech, "80mm")}
+            className="bg-amber-500 text-zinc-950 font-medium text-sm py-3 rounded-lg"
+          >
+            Imprimir fechamento
+          </button>
           <button
             onClick={() => exportFechamentoCsv(fech)}
-            className="w-full border border-zinc-600 text-zinc-200 text-sm py-2.5 rounded-lg"
+            className="border border-zinc-600 text-zinc-200 text-sm py-3 rounded-lg"
           >
-            Baixar planilha (CSV) deste período
+            Baixar planilha
           </button>
         </div>
       </div>
