@@ -29,6 +29,7 @@ export default function Home() {
   const [clienteSugField, setClienteSugField] = useState(null); // null | "cliente" | "telefone" | "cpf"
   const [showDashboard, setShowDashboard] = useState(false);
   const [pagamentos, setPagamentos] = useState(null); // null = tabela ainda não disponível
+  const [avisoPronto, setAvisoPronto] = useState(null); // OS que acabou de ficar pronta
   const [confirmDlg, setConfirmDlg] = useState(null); // { message, resolve }
   const [toast, setToast] = useState("");
   const [showRestaurar, setShowRestaurar] = useState(false);
@@ -331,6 +332,15 @@ export default function Home() {
     }
   }
 
+  // Depois que uma OS vira "Pronto", oferece o aviso por WhatsApp (um toque).
+  function oferecerAvisoPronto(ordem) {
+    if (!whatsappLink({ ...ordem, status: "pronto" }, originRef.current)) {
+      avisar("OS pronta. Sem telefone do cliente para avisar.");
+      return;
+    }
+    setAvisoPronto({ ...ordem, status: "pronto" });
+  }
+
   async function saveOrder() {
     if (!current.cliente.trim()) {
       setError("Informe o nome do cliente.");
@@ -404,8 +414,11 @@ export default function Home() {
         return;
       }
       await load();
+      const virouPronto = statusChanged && current.status === "pronto";
+      const salvaOS = { ...payload, id: current.id || data.id, numero: current.numero || data.numero };
       setView("list");
       setCurrent(null);
+      if (virouPronto) oferecerAvisoPronto(salvaOS);
     } catch (e) {
       setError("Não consegui salvar. Confira sua conexão e tente de novo.");
     } finally {
@@ -448,6 +461,7 @@ export default function Home() {
         body: JSON.stringify({ ...order, status: statusId, status_history }),
       });
       await load();
+      if (statusId === "pronto") oferecerAvisoPronto({ ...order, status_history });
     } catch (e) {}
   }
 
@@ -725,6 +739,30 @@ export default function Home() {
                 className="bg-amber-500 text-zinc-950 font-medium py-3 rounded-lg text-sm"
               >
                 Confirmar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {avisoPronto && (
+        <div className="fixed inset-0 bg-black/70 z-[60] flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-zinc-900 border border-zinc-700 rounded-2xl p-4 space-y-4">
+            <p className="text-base text-zinc-100 leading-snug">
+              OS #{avisoPronto.numero} pronta. Avisar {String(avisoPronto.cliente || "o cliente").split(" ")[0]} pelo WhatsApp?
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button onClick={() => setAvisoPronto(null)} className="bg-zinc-800 text-zinc-100 py-3 rounded-lg text-sm">
+                Agora não
+              </button>
+              <button
+                onClick={() => {
+                  const link = whatsappLink(avisoPronto, originRef.current);
+                  setAvisoPronto(null);
+                  if (link) window.location.href = link;
+                }}
+                className="bg-emerald-600 text-white font-medium py-3 rounded-lg text-sm"
+              >
+                Avisar
               </button>
             </div>
           </div>
